@@ -9,6 +9,6 @@ type Redemption struct {
 	VoucherID     string
 	StaffID       string
 	OutletID      string
-	BillAmountIDr int64
+	BillAmountIDR int64
 	RedeemedAt    time.Time
 }
