@@ -309,6 +309,11 @@ func TestExecuteValidation(t *testing.T) {
 					return fakeRow{scanFn: scanMembership(true)}
 				case strings.Contains(sql, "WHERE v.code_hash"):
 					return fakeRow{scanFn: func(dest ...any) error { return pgx.ErrNoRows }}
+				case strings.Contains(sql, "SELECT clock_timestamp()"):
+					return fakeRow{scanFn: func(dest ...any) error {
+						*(dest[0].(*time.Time)) = now
+						return nil
+					}}
 				default:
 					return fakeRow{scanFn: func(_ ...any) error { return pgx.ErrNoRows }}
 				}

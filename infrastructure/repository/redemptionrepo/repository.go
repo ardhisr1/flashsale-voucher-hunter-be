@@ -207,6 +207,10 @@ func (r RedemptionRepositoryPGSQL) ExecuteValidation(ctx context.Context, params
 	case errors.Is(err, pgx.ErrNoRows):
 		v = entity.Voucher{}
 		campaign = entity.Campaign{}
+		if scanErr := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&dbNow); scanErr != nil {
+			segment.NoticeError(scanErr)
+			return repository.ValidationResult{}, fmt.Errorf("%w: %w", domainerr.ErrInternal, scanErr)
+		}
 	case err != nil:
 		segment.NoticeError(err)
 		return repository.ValidationResult{}, fmt.Errorf("%w: %w", domainerr.ErrInternal, err)
