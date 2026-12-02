@@ -17,3 +17,18 @@ var (
 	ErrInsertYourEntity = CodeError{"FAILED_INSERT_YOUR_ENTITY", Technical}
 )
 
+// Flash Voucher Hunter API contract error codes
+var (
+	ErrRequestInvalid         = CodeError{"REQUEST_INVALID", Business}
+	ErrUnauthenticated        = CodeError{"UNAUTHENTICATED", Unauthenticated}
+	ErrForbidden              = CodeError{"FORBIDDEN", Forbidden}
+	ErrResourceNotFound       = CodeError{"RESOURCE_NOT_FOUND", NotFound}
+	ErrCampaignNotLive        = CodeError{"CAMPAIGN_NOT_LIVE", Conflict}
+	ErrSoldOut                = CodeError{"SOLD_OUT", Conflict}
+	ErrClaimLimitReached      = CodeError{"CLAIM_LIMIT_REACHED", Conflict}
+	ErrIdempotencyConflict    = CodeError{"IDEMPOTENCY_CONFLICT", Conflict}
+	ErrRequestInProgress      = CodeError{"REQUEST_IN_PROGRESS", Conflict}
+	ErrRateLimited            = CodeError{"RATE_LIMITED", RateLimited}
+	ErrServerError            = CodeError{"SERVER_ERROR", Technical}
+	ErrTemporarilyUnavailable = CodeError{"TEMPORARILY_UNAVAILABLE", Unavailable}
+)
