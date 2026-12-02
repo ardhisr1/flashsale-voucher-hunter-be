@@ -68,3 +68,16 @@ func NewClaimedVoucher(
 		RedeemedAt:    nil,
 	}, nil
 }
+
+// EffectiveStatus computes the effective entitlement state against the given
+// server time. REDEEMED stays REDEEMED past expiry (VL04); EXPIRED is derived
+// from the exclusive expiry and never persisted (VL03).
+func (v Voucher) EffectiveStatus(now time.Time) enum.VoucherStatus {
+	if v.State == enum.VoucherStateRedeemed {
+		return enum.VoucherStatusRedeemed
+	}
+	if !now.Before(v.ExpiresAt) {
+		return enum.VoucherStatusExpired
+	}
+	return enum.VoucherStatusActive
+}

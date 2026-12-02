@@ -3,6 +3,7 @@ package idempotency_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"goproject/pkg/errs"
@@ -82,7 +83,7 @@ func TestReserve(t *testing.T) {
 			name: "error - lock timeout returns REQUEST_IN_PROGRESS",
 			tx: fakeTx{
 				queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
-					if len(sql) > 6 && sql[2:8] == "INSERT" {
+					if strings.Contains(sql, "INSERT INTO idempotencies") {
 						return fakeRow{scanFn: func(_ ...any) error { return pgx.ErrNoRows }}
 					}
 					return fakeRow{scanFn: func(_ ...any) error { return &pgconn.PgError{Code: "55P03"} }}
@@ -94,7 +95,7 @@ func TestReserve(t *testing.T) {
 			name: "error - different fingerprint returns IDEMPOTENCY_CONFLICT",
 			tx: fakeTx{
 				queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
-					if len(sql) > 6 && sql[2:8] == "INSERT" {
+					if strings.Contains(sql, "INSERT INTO idempotencies") {
 						return fakeRow{scanFn: func(_ ...any) error { return pgx.ErrNoRows }}
 					}
 					return fakeRow{scanFn: func(dest ...any) error {
@@ -116,7 +117,7 @@ func TestReserve(t *testing.T) {
 			name: "success - completed record returns stored replay",
 			tx: fakeTx{
 				queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
-					if len(sql) > 6 && sql[2:8] == "INSERT" {
+					if strings.Contains(sql, "INSERT INTO idempotencies") {
 						return fakeRow{scanFn: func(_ ...any) error { return pgx.ErrNoRows }}
 					}
 					return fakeRow{scanFn: func(dest ...any) error {

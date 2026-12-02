@@ -126,6 +126,12 @@ func defaultAPIMessage(code string) string {
 		return "Key was used with a different request."
 	case errs.ErrRequestInProgress.Value:
 		return "Request is still being processed; retry with the same key."
+	case errs.ErrAlreadyRedeemed.Value:
+		return "Voucher has already been redeemed."
+	case errs.ErrVoucherExpired.Value:
+		return "Voucher has expired."
+	case errs.ErrBelowMinimum.Value:
+		return "Bill amount is below the campaign minimum."
 	case errs.ErrRateLimited.Value:
 		return "Too many requests; retry after the indicated delay."
 	case errs.ErrTemporarilyUnavailable.Value:

@@ -32,3 +32,10 @@ var (
 	ErrServerError            = CodeError{"SERVER_ERROR", Technical}
 	ErrTemporarilyUnavailable = CodeError{"TEMPORARILY_UNAVAILABLE", Unavailable}
 )
+
+// BE-2 merchant redemption contract error codes
+var (
+	ErrAlreadyRedeemed = CodeError{"ALREADY_REDEEMED", Conflict}
+	ErrVoucherExpired  = CodeError{"VOUCHER_EXPIRED", Conflict}
+	ErrBelowMinimum    = CodeError{"BELOW_MINIMUM", Unprocessable}
+)

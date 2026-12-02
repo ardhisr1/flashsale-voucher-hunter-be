@@ -13,5 +13,8 @@ var (
 	ErrClaimLimitReached   = errors.New("claim limit reached")
 	ErrIdempotencyConflict = errors.New("idempotency conflict")
 	ErrRequestInProgress   = errors.New("request in progress")
+	ErrAlreadyRedeemed     = errors.New("voucher already redeemed")
+	ErrVoucherExpired      = errors.New("voucher expired")
+	ErrBelowMinimum        = errors.New("bill amount below campaign minimum")
 	ErrInternal            = errors.New("internal domain error")
 )

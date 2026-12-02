@@ -25,6 +25,9 @@ var domainErrMappings = []domainErrMapping{
 	{target: domainerr.ErrClaimLimitReached, code: errs.ErrClaimLimitReached},
 	{target: domainerr.ErrIdempotencyConflict, code: errs.ErrIdempotencyConflict},
 	{target: domainerr.ErrRequestInProgress, code: errs.ErrRequestInProgress},
+	{target: domainerr.ErrAlreadyRedeemed, code: errs.ErrAlreadyRedeemed},
+	{target: domainerr.ErrVoucherExpired, code: errs.ErrVoucherExpired},
+	{target: domainerr.ErrBelowMinimum, code: errs.ErrBelowMinimum},
 }
 
 // NewDomainAPIError translates a domain sentinel error into an API contract ResponseError.
