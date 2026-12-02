@@ -1,0 +1,11 @@
+# See https://pre-commit.com for more information
+# See https://pre-commit.com/hooks.html for more hooks
+repos:
+- repo: git@scm.salt.id:salt-and-pepper/code-standard/pre-commit-hooks.git
+  rev: v2.1.8
+  hooks:
+  - id: check-commit-message
+  - id: go-lint
+  - id: go-scan-vulnerabilities
+  - id: go-test
+default_install_hook_types: [commit-msg, pre-commit]

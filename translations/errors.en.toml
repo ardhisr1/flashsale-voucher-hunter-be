@@ -1,0 +1,68 @@
+[UNDEFINED]
+other = "there is an unknown error"
+
+# Business Errors
+[INVALID_EMAIL]
+other = "invalid email address"
+
+[YOUR_ENTITY_NOT_FOUND]
+other = "your entity not found"
+
+# Technical Errors
+[FAILED_FETCH_YOUR_ENTITY]
+other = "failed to fetch your entity"
+
+[FAILED_INSERT_YOUR_ENTITY]
+other = "failed to insert your entity"
+
+# Validation Errors
+[VALIDATION_FAILED]
+other = "validation failed"
+
+[FIELD_IS_REQUIRED]
+other = "{{.Field}} is required"
+
+[FIELD_MUST_VALID_EMAIL]
+other = "{{.Field}} must be a valid email address"
+
+[FIELD_MUST_LEAST_CHARACTERS]
+other = "{{.Field}} must be at least {{.Param}} characters"
+
+[FIELD_MUST_MOST_CHARACTERS]
+other = "{{.Field}} must be at most {{.Param}} characters"
+
+[FIELD_EXACTLY_CHARACTERS]
+other = "{{.Field}} must be exactly {{.Param}} characters"
+
+[FIELD_MUST_NUMBER]
+other = "{{.Field}} must be a number"
+
+[FIELD_MUST_LETTERS]
+other = "{{.Field}} must contain only letters"
+
+[FIELD_MUST_LETTERS_AND_NUMBERS]
+other = "{{.Field}} must contain only letters and numbers"
+
+[FIELD_MUST_URL]
+other = "{{.Field}} must be a valid URL"
+
+[FIELD_MUST_UUID]
+other = "{{.Field}} must be a valid UUID"
+
+[FIELD_MUST_GREATER]
+other = "{{.Field}} must be greater than {{.Param}}"
+
+[FIELD_MUST_GREATER_OR_EQUAL]
+other = "{{.Field}} must be greater than or equal to {{.Param}}"
+
+[FIELD_MUST_LESS]
+other = "{{.Field}} must be less than {{.Param}}"
+
+[FIELD_MUST_LESS_OR_EQUAL]
+other = "{{.Field}} must be less than or equal to {{.Param}}"
+
+[FIELD_MUST_BE]
+other = "{{.Field}} must be one of: {{.Param}}"
+
+[FIELD_IS_INVALID]
+other = "{{.Field}} is invalid"

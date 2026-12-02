@@ -1,0 +1,9 @@
+.env
+.idea
+.out
+.scannerwork
+.vscode/
+*.cov
+*.out
+tmp/
+.claude/*.local.json

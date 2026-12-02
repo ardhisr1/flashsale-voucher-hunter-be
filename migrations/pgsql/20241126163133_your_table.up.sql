@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS your_table (
+  id int GENERATED ALWAYS AS IDENTITY,
+  created_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (_id)
+);

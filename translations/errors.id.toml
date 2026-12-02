@@ -1,0 +1,68 @@
+[UNDEFINED]
+other = "ada kesalahan yang tidak diketahui"
+
+# Business Errors
+[INVALID_EMAIL]
+other = "alamat email tidak valid"
+
+[YOUR_ENTITY_NOT_FOUND]
+other = "entitas Anda tidak ditemukan"
+
+# Technical Errors
+[FAILED_FETCH_YOUR_ENTITY]
+other = "gagal mengambil entitas Anda"
+
+[FAILED_INSERT_YOUR_ENTITY]
+other = "gagal memasukkan entitas Anda"
+
+# Validation Errors
+[VALIDATION_FAILED]
+other = "validasi gagal"
+
+[FIELD_IS_REQUIRED]
+other = "{{.Field}} wajib diisi"
+
+[FIELD_MUST_VALID_EMAIL]
+other = "{{.Field}} harus berupa alamat email yang valid"
+
+[FIELD_MUST_LEAST_CHARACTERS]
+other = "{{.Field}} minimal harus {{.Param}} karakter"
+
+[FIELD_MUST_MOST_CHARACTERS]
+other = "{{.Field}} maksimal harus {{.Param}} karakter"
+
+[FIELD_EXACTLY_CHARACTERS]
+other = "{{.Field}} harus tepat {{.Param}} karakter"
+
+[FIELD_MUST_NUMBER]
+other = "{{.Field}} harus berupa angka"
+
+[FIELD_MUST_LETTERS]
+other = "{{.Field}} hanya boleh berisi huruf"
+
+[FIELD_MUST_LETTERS_AND_NUMBERS]
+other = "{{.Field}} hanya boleh berisi huruf dan angka"
+
+[FIELD_MUST_URL]
+other = "{{.Field}} harus berupa URL yang valid"
+
+[FIELD_MUST_UUID]
+other = "{{.Field}} harus berupa UUID yang valid"
+
+[FIELD_MUST_GREATER]
+other = "{{.Field}} harus lebih besar dari {{.Param}}"
+
+[FIELD_MUST_GREATER_OR_EQUAL]
+other = "{{.Field}} harus lebih besar atau sama dengan {{.Param}}"
+
+[FIELD_MUST_LESS]
+other = "{{.Field}} harus kurang dari {{.Param}}"
+
+[FIELD_MUST_LESS_OR_EQUAL]
+other = "{{.Field}} harus kurang dari atau sama dengan {{.Param}}"
+
+[FIELD_MUST_BE]
+other = "{{.Field}} harus salah satu dari: {{.Param}}"
+
+[FIELD_IS_INVALID]
+other = "{{.Field}} tidak valid"

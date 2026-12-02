@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+import "google/protobuf/empty.proto";
+
+option go_package = "goproject/proto";
+
+service YourService {
+	rpc YourMethod(YourModel) returns (google.protobuf.Empty) {}
+}
+
+message YourModel {
+	string message = 1;
+}
