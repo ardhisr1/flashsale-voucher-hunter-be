@@ -137,7 +137,7 @@ func (r CatalogRepositoryPGSQL) ListPublished(ctx context.Context, filter reposi
 	rows, err := r.Pool.Query(ctx, query, args...)
 	if err != nil {
 		txn.NoticeError(err)
-		return repository.CampaignListResult{}, fmt.Errorf("%w: %v", domainerr.ErrInternal, err)
+		return repository.CampaignListResult{}, fmt.Errorf("%w: %w", domainerr.ErrInternal, err)
 	}
 	defer rows.Close()
 
@@ -168,7 +168,7 @@ func (r CatalogRepositoryPGSQL) ListPublished(ctx context.Context, filter reposi
 			&c.ParticipatingOutletIDs, &serverTime,
 		); scanErr != nil {
 			txn.NoticeError(scanErr)
-			return repository.CampaignListResult{}, fmt.Errorf("%w: %v", domainerr.ErrInternal, scanErr)
+			return repository.CampaignListResult{}, fmt.Errorf("%w: %w", domainerr.ErrInternal, scanErr)
 		}
 		c.PublicationStatus = enum.PublicationStatus(pubStatus)
 		c.Benefit = valueobject.Benefit{
@@ -181,7 +181,7 @@ func (r CatalogRepositoryPGSQL) ListPublished(ctx context.Context, filter reposi
 	}
 	if rowsErr := rows.Err(); rowsErr != nil {
 		txn.NoticeError(rowsErr)
-		return repository.CampaignListResult{}, fmt.Errorf("%w: %v", domainerr.ErrInternal, rowsErr)
+		return repository.CampaignListResult{}, fmt.Errorf("%w: %w", domainerr.ErrInternal, rowsErr)
 	}
 
 	if serverTime.IsZero() {
@@ -262,7 +262,7 @@ func (r CatalogRepositoryPGSQL) FindPublishedByID(ctx context.Context, campaignI
 			return entity.Campaign{}, time.Time{}, domainerr.ErrResourceNotFound
 		}
 		txn.NoticeError(err)
-		return entity.Campaign{}, time.Time{}, fmt.Errorf("%w: %v", domainerr.ErrInternal, err)
+		return entity.Campaign{}, time.Time{}, fmt.Errorf("%w: %w", domainerr.ErrInternal, err)
 	}
 
 	c.PublicationStatus = enum.PublicationStatus(pubStatus)

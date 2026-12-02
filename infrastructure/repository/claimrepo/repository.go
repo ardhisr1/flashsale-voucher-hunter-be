@@ -55,7 +55,7 @@ func mapIdempotencyErr(err error) error {
 	case errors.Is(err, errs.ErrIdempotencyConflict):
 		return domainerr.ErrIdempotencyConflict
 	default:
-		return fmt.Errorf("%w: %v", domainerr.ErrInternal, err)
+		return fmt.Errorf("%w: %w", domainerr.ErrInternal, err)
 	}
 }
 
@@ -75,7 +75,7 @@ func mapRejectionCode(err error) string {
 func replayStoredClaim(ctx context.Context, tx pgx.Tx, stored *idempotency.StoredOutcome) (repository.ClaimExecutionResult, error) {
 	var snap storedClaimSnapshot
 	if err := json.Unmarshal(stored.ResponseBody, &snap); err != nil {
-		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %v", domainerr.ErrInternal, err)
+		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %w", domainerr.ErrInternal, err)
 	}
 
 	var now time.Time
@@ -85,7 +85,7 @@ func replayStoredClaim(ctx context.Context, tx pgx.Tx, stored *idempotency.Store
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %v", domainerr.ErrInternal, err)
+		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %w", domainerr.ErrInternal, err)
 	}
 
 	if stored.ResponseStatus == http.StatusCreated && snap.Voucher != nil {
@@ -140,12 +140,12 @@ func (r ClaimRepositoryPGSQL) persistRejection(
 		RequestID:  params.RequestID,
 		OccurredAt: now,
 	}); err != nil {
-		return fmt.Errorf("%w: %v", domainerr.ErrInternal, err)
+		return fmt.Errorf("%w: %w", domainerr.ErrInternal, err)
 	}
 
 	body, err := json.Marshal(storedClaimSnapshot{Code: rejCode})
 	if err != nil {
-		return fmt.Errorf("%w: %v", domainerr.ErrInternal, err)
+		return fmt.Errorf("%w: %w", domainerr.ErrInternal, err)
 	}
 
 	if err := idempotency.Complete(ctx, tx, rowID, idempotency.StoredOutcome{
@@ -153,11 +153,11 @@ func (r ClaimRepositoryPGSQL) persistRejection(
 		ResponseBody:   body,
 		ResourceID:     c.ID,
 	}); err != nil {
-		return fmt.Errorf("%w: %v", domainerr.ErrInternal, err)
+		return fmt.Errorf("%w: %w", domainerr.ErrInternal, err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("%w: %v", domainerr.ErrInternal, err)
+		return fmt.Errorf("%w: %w", domainerr.ErrInternal, err)
 	}
 
 	return domainErr
@@ -195,7 +195,7 @@ func (r ClaimRepositoryPGSQL) issueAndPersistVoucher(
 		WHERE id = $1 AND issued_count < allocation`
 	tag, err := tx.Exec(ctx, incrementSQL, c.ID, dbNow)
 	if err != nil {
-		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %v", domainerr.ErrInternal, err)
+		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %w", domainerr.ErrInternal, err)
 	}
 	if tag.RowsAffected() != 1 {
 		return repository.ClaimExecutionResult{}, r.persistRejection(ctx, tx, rowID, params, c, dbNow, domainerr.ErrSoldOut)
@@ -203,7 +203,7 @@ func (r ClaimRepositoryPGSQL) issueAndPersistVoucher(
 
 	codeHash, protected, err := r.generateVoucherCodes()
 	if err != nil {
-		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %v", domainerr.ErrInternal, err)
+		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %w", domainerr.ErrInternal, err)
 	}
 
 	voucher, err := entity.NewClaimedVoucher(
@@ -218,7 +218,7 @@ func (r ClaimRepositoryPGSQL) issueAndPersistVoucher(
 		c.ExpiresAt,
 	)
 	if err != nil {
-		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %v", domainerr.ErrInternal, err)
+		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %w", domainerr.ErrInternal, err)
 	}
 
 	const insertVoucherSQL = `
@@ -229,7 +229,7 @@ func (r ClaimRepositoryPGSQL) issueAndPersistVoucher(
 		voucher.CodeHash, voucher.ProtectedCode,
 		voucher.ExpiresAt, string(voucher.State), voucher.ClaimedAt,
 	); err != nil {
-		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %v", domainerr.ErrInternal, err)
+		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %w", domainerr.ErrInternal, err)
 	}
 
 	voucherID := voucher.ID
@@ -243,7 +243,7 @@ func (r ClaimRepositoryPGSQL) issueAndPersistVoucher(
 		RequestID:  params.RequestID,
 		OccurredAt: dbNow,
 	}); err != nil {
-		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %v", domainerr.ErrInternal, err)
+		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %w", domainerr.ErrInternal, err)
 	}
 
 	snapJSON, err := json.Marshal(storedClaimSnapshot{
@@ -251,7 +251,7 @@ func (r ClaimRepositoryPGSQL) issueAndPersistVoucher(
 		Voucher: &voucher,
 	})
 	if err != nil {
-		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %v", domainerr.ErrInternal, err)
+		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %w", domainerr.ErrInternal, err)
 	}
 
 	if err := idempotency.Complete(ctx, tx, rowID, idempotency.StoredOutcome{
@@ -259,11 +259,11 @@ func (r ClaimRepositoryPGSQL) issueAndPersistVoucher(
 		ResponseBody:   snapJSON,
 		ResourceID:     voucher.ID,
 	}); err != nil {
-		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %v", domainerr.ErrInternal, err)
+		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %w", domainerr.ErrInternal, err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %v", domainerr.ErrInternal, err)
+		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %w", domainerr.ErrInternal, err)
 	}
 
 	return repository.ClaimExecutionResult{
@@ -284,7 +284,7 @@ func (r ClaimRepositoryPGSQL) ExecuteClaim(ctx context.Context, params repositor
 	tx, err := r.Pool.Begin(ctx)
 	if err != nil {
 		txn.NoticeError(err)
-		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %v", domainerr.ErrInternal, err)
+		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %w", domainerr.ErrInternal, err)
 	}
 	defer func() {
 		_ = tx.Rollback(ctx)
@@ -332,7 +332,7 @@ func (r ClaimRepositoryPGSQL) ExecuteClaim(ctx context.Context, params repositor
 			return repository.ClaimExecutionResult{}, domainerr.ErrResourceNotFound
 		}
 		txn.NoticeError(err)
-		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %v", domainerr.ErrInternal, err)
+		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %w", domainerr.ErrInternal, err)
 	}
 	c.PublicationStatus = enum.PublicationStatus(pubStatus)
 	if c.PublicationStatus != enum.PublicationStatusPublished {
@@ -343,7 +343,7 @@ func (r ClaimRepositoryPGSQL) ExecuteClaim(ctx context.Context, params repositor
 	const countClaimsSQL = `SELECT COUNT(*) FROM vouchers WHERE campaign_id = $1 AND customer_id = $2`
 	if err := tx.QueryRow(ctx, countClaimsSQL, c.ID, params.CustomerID).Scan(&customerClaims); err != nil {
 		txn.NoticeError(err)
-		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %v", domainerr.ErrInternal, err)
+		return repository.ClaimExecutionResult{}, fmt.Errorf("%w: %w", domainerr.ErrInternal, err)
 	}
 
 	if err := c.ValidateClaimable(dbNow, customerClaims); err != nil {
