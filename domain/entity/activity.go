@@ -1,21 +1,16 @@
 package entity
 
-import (
-	"time"
+import "time"
 
-	"goproject/domain/enum"
-)
-
-// Activity records a merchant-side validation or redemption attempt and its outcome.
-// Detail must never contain voucher tokens, secrets, or session material (MR19).
+// Activity represents an audit log record persisted in the activities table.
 type Activity struct {
-	ID        string
-	UserID    string
-	OutletID  *string
-	VoucherID *string
-	Operation enum.ActivityOperation
-	Outcome   string
-	RequestID string
-	Detail    map[string]any
-	CreatedAt time.Time
+	ID         string
+	ActorID    string
+	MerchantID *string
+	OutletID   *string
+	Action     string
+	ResourceID *string
+	ResultCode string
+	RequestID  string
+	OccurredAt time.Time
 }

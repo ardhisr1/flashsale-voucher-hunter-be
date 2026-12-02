@@ -2,226 +2,155 @@ package idempotency
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
-	"time"
+	"strings"
+
+	"goproject/pkg/errs"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const (
-	// DefaultTTL is the retention of a stored outcome per the contract draft (24 hours).
-	DefaultTTL = 24 * time.Hour
-	// DefaultStaleAfter bounds how long an IN_PROGRESS intent may block a matching key
-	// before a retry may take it over (crashed handler recovery).
-	DefaultStaleAfter = 10 * time.Minute
+	statusInProgress   = "IN_PROGRESS"
+	statusCompleted    = "COMPLETED"
+	lockTimeoutSQL     = "SET LOCAL lock_timeout = '150ms'"
+	sqlStateLockNotAvl = "55P03"
 )
 
-// State is the outcome of reserving an idempotency intent.
-type State int
-
-const (
-	// StateReserved means the caller owns the intent and must proceed with the operation.
-	StateReserved State = iota
-	// StateReplay means a completed outcome exists and must be replayed without side effects.
-	StateReplay
-	// StateInProgress means a fresh intent with the same key is still processing.
-	StateInProgress
-	// StateConflict means the key was previously used with a different fingerprint.
-	StateConflict
-)
-
-// ErrReserveFailed is returned when the intent cannot be reserved after a conflicting race.
-var ErrReserveFailed = errors.New("failed to reserve idempotency intent")
-
-// Input identifies the idempotency intent. Zero TTL/StaleAfter fall back to the defaults.
-type Input struct {
+// ReserveInput describes an idempotent operation attempt.
+type ReserveInput struct {
 	ActorID     string
 	Operation   string
 	Key         string
 	Fingerprint string
-	TTL         time.Duration
-	StaleAfter  time.Duration
 }
 
-// Reservation carries the reserve result. Response fields are set only for StateReplay.
-type Reservation struct {
-	State          State
+// StoredOutcome represents a previously completed idempotent response.
+type StoredOutcome struct {
 	ResponseStatus int
 	ResponseBody   []byte
 	ResourceID     string
 }
 
-// Outcome is the final result to persist for the intent.
-type Outcome struct {
-	ActorID        string
-	Operation      string
-	Key            string
-	ResponseStatus int
-	ResponseBody   []byte
-	ResourceID     string
+// ReserveResult reports whether the caller owns execution or must replay/reject.
+type ReserveResult struct {
+	Owned  bool
+	RowID  string
+	Stored *StoredOutcome
 }
 
-// Store is the PostgreSQL-native idempotency store backed by the idempotencies table.
-type Store struct {
-	fallback DBTX
+// BuildFingerprint produces a canonical SHA-256 hex digest for method, path, and body.
+func BuildFingerprint(method, path string, canonicalBody []byte) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%s", strings.ToUpper(method), path, string(canonicalBody))))
+	return hex.EncodeToString(sum[:])
 }
 
-// NewStore creates a store with the given default database handle used when
-// the context carries no transaction.
-func NewStore(fallback DBTX) *Store {
-	return &Store{fallback: fallback}
-}
-
-// Reserve claims the intent for the given input within the caller transaction.
-// It must be called inside the operation transaction so the row lock and the
-// intent insert commit atomically with the operation itself.
-func (s *Store) Reserve(ctx context.Context, in Input) (Reservation, error) {
-	db := DBFromContext(ctx, s.fallback)
-
-	ttl := in.TTL
-	if ttl <= 0 {
-		ttl = DefaultTTL
+func isLockTimeout(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code == sqlStateLockNotAvl
 	}
-	staleAfter := in.StaleAfter
-	if staleAfter <= 0 {
-		staleAfter = DefaultStaleAfter
+	return false
+}
+
+func handleExistingRecord(ctx context.Context, tx pgx.Tx, in ReserveInput) (ReserveResult, error) {
+	if _, err := tx.Exec(ctx, lockTimeoutSQL); err != nil {
+		return ReserveResult{}, err
 	}
 
-	inserted, err := insertIntent(ctx, db, in, ttl)
+	const selectSQL = `
+		SELECT id, fingerprint, status, response_status, response_body, COALESCE(resource_id, ''), (expires_at <= clock_timestamp()) AS expired
+		FROM idempotencies
+		WHERE actor_id = $1 AND operation = $2 AND key = $3
+		FOR UPDATE`
+
+	var (
+		id             string
+		fingerprint    string
+		status         string
+		responseStatus *int
+		responseBody   []byte
+		resourceID     string
+		expired        bool
+	)
+
+	err := tx.QueryRow(ctx, selectSQL, in.ActorID, in.Operation, in.Key).Scan(
+		&id, &fingerprint, &status, &responseStatus, &responseBody, &resourceID, &expired,
+	)
 	if err != nil {
-		return Reservation{}, fmt.Errorf("idempotency reserve: %w", err)
-	}
-	if inserted {
-		return Reservation{State: StateReserved}, nil
+		if isLockTimeout(err) {
+			return ReserveResult{}, errs.ErrRequestInProgress
+		}
+		return ReserveResult{}, err
 	}
 
-	row, err := selectIntentForUpdate(ctx, db, in)
-	if errors.Is(err, pgx.ErrNoRows) {
-		// The conflicting intent vanished between insert conflict and select;
-		// retry the insert exactly once to claim the freed key.
-		inserted, retryErr := insertIntent(ctx, db, in, ttl)
-		if retryErr != nil {
-			return Reservation{}, fmt.Errorf("idempotency reserve retry: %w", retryErr)
+	if expired {
+		const resetSQL = `
+			UPDATE idempotencies
+			SET fingerprint = $2, status = 'IN_PROGRESS', response_status = NULL, response_body = NULL, resource_id = NULL,
+			    expires_at = clock_timestamp() + interval '24 hours', updated_at = clock_timestamp()
+			WHERE id = $1`
+		if _, err := tx.Exec(ctx, resetSQL, id, in.Fingerprint); err != nil {
+			return ReserveResult{}, err
 		}
-		if !inserted {
-			return Reservation{}, ErrReserveFailed
-		}
-		return Reservation{State: StateReserved}, nil
-	}
-	if err != nil {
-		return Reservation{}, fmt.Errorf("idempotency reserve: %w", err)
+		return ReserveResult{Owned: true, RowID: id}, nil
 	}
 
-	if row.Fingerprint != in.Fingerprint {
-		return Reservation{State: StateConflict}, nil
+	if fingerprint != in.Fingerprint {
+		return ReserveResult{}, errs.ErrIdempotencyConflict
 	}
-	if row.Status == "COMPLETED" {
-		return Reservation{
-			State:          StateReplay,
-			ResponseStatus: row.ResponseStatus,
-			ResponseBody:   row.ResponseBody,
-			ResourceID:     row.ResourceID,
+
+	if status == statusInProgress {
+		return ReserveResult{}, errs.ErrRequestInProgress
+	}
+
+	if status == statusCompleted && responseStatus != nil {
+		return ReserveResult{
+			Owned: false,
+			RowID: id,
+			Stored: &StoredOutcome{
+				ResponseStatus: *responseStatus,
+				ResponseBody:   responseBody,
+				ResourceID:     resourceID,
+			},
 		}, nil
 	}
 
-	// IN_PROGRESS intent: take it over when stale, otherwise report in progress.
-	if time.Since(row.UpdatedAt) > staleAfter {
-		if err := takeoverIntent(ctx, db, in, ttl); err != nil {
-			return Reservation{}, fmt.Errorf("idempotency reserve takeover: %w", err)
-		}
-		return Reservation{State: StateReserved}, nil
-	}
-	return Reservation{State: StateInProgress}, nil
+	return ReserveResult{}, errs.ErrRequestInProgress
 }
 
-// SaveOutcome persists the final result for the intent inside the caller transaction.
-// A nil/empty ResponseBody stores NULL so rejected intents may omit a snapshot.
-func (s *Store) SaveOutcome(ctx context.Context, in Outcome) error {
-	db := DBFromContext(ctx, s.fallback)
-
-	var body any
-	if len(in.ResponseBody) > 0 {
-		body = string(in.ResponseBody)
-	}
-
-	tag, err := db.Exec(ctx, `
-		UPDATE idempotencies SET
-			status = 'COMPLETED',
-			response_status = $4,
-			response_body = $5::jsonb,
-			resource_id = NULLIF($6, ''),
-			updated_at = now()
-		WHERE actor_id = $1 AND operation = $2 AND key = $3
-	`, in.ActorID, in.Operation, in.Key, in.ResponseStatus, body, in.ResourceID)
-	if err != nil {
-		return fmt.Errorf("idempotency save outcome: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrReserveFailed
-	}
-	return nil
-}
-
-type intentRow struct {
-	Fingerprint    string
-	Status         string
-	ResponseStatus int
-	ResponseBody   []byte
-	ResourceID     string
-	UpdatedAt      time.Time
-}
-
-func insertIntent(ctx context.Context, db DBTX, in Input, ttl time.Duration) (bool, error) {
-	tag, err := db.Exec(ctx, `
-		INSERT INTO idempotencies
-			(id, actor_id, operation, key, fingerprint, status, expires_at, created_at, updated_at)
-		VALUES
-			($1, $2, $3, $4, $5, 'IN_PROGRESS', now() + make_interval(secs => $6), now(), now())
+// Reserve attempts to acquire an idempotency slot inside the caller's database transaction.
+func Reserve(ctx context.Context, tx pgx.Tx, in ReserveInput) (ReserveResult, error) {
+	rowID := "IDM-" + uuid.NewString()
+	const insertSQL = `
+		INSERT INTO idempotencies (id, actor_id, operation, key, fingerprint, status, expires_at)
+		VALUES ($1, $2, $3, $4, $5, 'IN_PROGRESS', clock_timestamp() + interval '24 hours')
 		ON CONFLICT (actor_id, operation, key) DO NOTHING
-	`, uuid.NewString(), in.ActorID, in.Operation, in.Key, in.Fingerprint, ttl.Seconds())
-	if err != nil {
-		return false, err
+		RETURNING id`
+
+	var insertedID string
+	err := tx.QueryRow(ctx, insertSQL, rowID, in.ActorID, in.Operation, in.Key, in.Fingerprint).Scan(&insertedID)
+	if err == nil {
+		return ReserveResult{Owned: true, RowID: insertedID}, nil
 	}
-	return tag.RowsAffected() == 1, nil
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return ReserveResult{}, err
+	}
+
+	return handleExistingRecord(ctx, tx, in)
 }
 
-func selectIntentForUpdate(ctx context.Context, db DBTX, in Input) (intentRow, error) {
-	var row intentRow
-	err := db.QueryRow(ctx, `
-		SELECT fingerprint, status, COALESCE(response_status, 0), COALESCE(response_body, '{}'::jsonb), COALESCE(resource_id, ''), updated_at
-		FROM idempotencies
-		WHERE actor_id = $1 AND operation = $2 AND key = $3
-		FOR UPDATE
-	`, in.ActorID, in.Operation, in.Key).Scan(
-		&row.Fingerprint,
-		&row.Status,
-		&row.ResponseStatus,
-		&row.ResponseBody,
-		&row.ResourceID,
-		&row.UpdatedAt,
-	)
-	return row, err
-}
-
-func takeoverIntent(ctx context.Context, db DBTX, in Input, ttl time.Duration) error {
-	tag, err := db.Exec(ctx, `
-		UPDATE idempotencies SET
-			fingerprint = $4,
-			status = 'IN_PROGRESS',
-			response_status = NULL,
-			response_body = NULL,
-			resource_id = NULL,
-			expires_at = now() + make_interval(secs => $5),
-			updated_at = now()
-		WHERE actor_id = $1 AND operation = $2 AND key = $3
-	`, in.ActorID, in.Operation, in.Key, in.Fingerprint, ttl.Seconds())
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrReserveFailed
-	}
-	return nil
+// Complete stores the final HTTP status and JSON body on an owned idempotency record.
+func Complete(ctx context.Context, tx pgx.Tx, rowID string, out StoredOutcome) error {
+	const updateSQL = `
+		UPDATE idempotencies
+		SET status = 'COMPLETED', response_status = $2, response_body = $3::jsonb, resource_id = NULLIF($4, ''), updated_at = clock_timestamp()
+		WHERE id = $1`
+	_, err := tx.Exec(ctx, updateSQL, rowID, out.ResponseStatus, string(out.ResponseBody), out.ResourceID)
+	return err
 }

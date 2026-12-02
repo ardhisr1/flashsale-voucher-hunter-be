@@ -1,38 +1,77 @@
 package entity
 
 import (
+	"errors"
+	"strings"
 	"time"
 
 	"goproject/domain/enum"
 )
 
-// Voucher is an issued customer entitlement. The secret/protected code fields are
-// intentionally excluded: no listing or validation response may expose them (VL09).
-type Voucher struct {
-	ID         string
-	CampaignID string
-	CustomerID string
-	State      enum.VoucherState
-	ClaimedAt  time.Time
-	ExpiresAt  time.Time
-	RedeemedAt *time.Time
-}
+var (
+	errInvalidVoucherID   = errors.New("voucher id is required")
+	errInvalidCustomerID  = errors.New("customer id is required")
+	errInvalidCodeHash    = errors.New("code hash must be 64 characters")
+	errInvalidExpiryOrder = errors.New("expiresAt must be after claimedAt")
+)
 
-// VoucherView is the contract-shaped projection returned by the wallet listing
-// and the merchant validation result.
-type VoucherView struct {
+// Voucher represents a customer-owned entitlement issued from a campaign.
+type Voucher struct {
 	ID            string
 	CampaignID    string
 	CampaignTitle string
 	MerchantName  string
-	Status        enum.VoucherStatus
+	CustomerID    string
+	CodeHash      string
+	ProtectedCode []byte
+	State         enum.VoucherState
 	ClaimedAt     time.Time
 	ExpiresAt     time.Time
 	RedeemedAt    *time.Time
 }
 
-// EffectiveStatus computes the effective entitlement state against the given server time.
-// REDEEMED stays REDEEMED past expiry (VL04); EXPIRED is derived, never stored (VL03).
+// NewClaimedVoucher constructs a newly issued ACTIVE voucher and validates invariants.
+func NewClaimedVoucher(
+	id string,
+	campaignID string,
+	campaignTitle string,
+	merchantName string,
+	customerID string,
+	codeHash string,
+	protectedCode []byte,
+	claimedAt time.Time,
+	expiresAt time.Time,
+) (Voucher, error) {
+	if strings.TrimSpace(id) == "" {
+		return Voucher{}, errInvalidVoucherID
+	}
+	if strings.TrimSpace(customerID) == "" {
+		return Voucher{}, errInvalidCustomerID
+	}
+	if len(codeHash) != 64 {
+		return Voucher{}, errInvalidCodeHash
+	}
+	if !expiresAt.After(claimedAt) {
+		return Voucher{}, errInvalidExpiryOrder
+	}
+	return Voucher{
+		ID:            id,
+		CampaignID:    campaignID,
+		CampaignTitle: campaignTitle,
+		MerchantName:  merchantName,
+		CustomerID:    customerID,
+		CodeHash:      codeHash,
+		ProtectedCode: protectedCode,
+		State:         enum.VoucherStateActive,
+		ClaimedAt:     claimedAt,
+		ExpiresAt:     expiresAt,
+		RedeemedAt:    nil,
+	}, nil
+}
+
+// EffectiveStatus computes the effective entitlement state against the given
+// server time. REDEEMED stays REDEEMED past expiry (VL04); EXPIRED is derived
+// from the exclusive expiry and never persisted (VL03).
 func (v Voucher) EffectiveStatus(now time.Time) enum.VoucherStatus {
 	if v.State == enum.VoucherStateRedeemed {
 		return enum.VoucherStatusRedeemed
@@ -41,18 +80,4 @@ func (v Voucher) EffectiveStatus(now time.Time) enum.VoucherStatus {
 		return enum.VoucherStatusExpired
 	}
 	return enum.VoucherStatusActive
-}
-
-// View projects the voucher into the contract shape with campaign and merchant context.
-func (v Voucher) View(campaignTitle, merchantName string, now time.Time) VoucherView {
-	return VoucherView{
-		ID:            v.ID,
-		CampaignID:    v.CampaignID,
-		CampaignTitle: campaignTitle,
-		MerchantName:  merchantName,
-		Status:        v.EffectiveStatus(now),
-		ClaimedAt:     v.ClaimedAt,
-		ExpiresAt:     v.ExpiresAt,
-		RedeemedAt:    v.RedeemedAt,
-	}
 }

@@ -3,246 +3,159 @@ package idempotency_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
-	"time"
 
+	"goproject/pkg/errs"
 	"goproject/pkg/idempotency"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/pashagolub/pgxmock/v4"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
-func reservationInput(fingerprint string) idempotency.Input {
-	return idempotency.Input{
-		ActorID:     "U-3001",
-		Operation:   "REDEEM_VOUCHER",
-		Key:         "rdm-dewi-v5001-20261125-01",
-		Fingerprint: fingerprint,
+type fakeRow struct {
+	scanFn func(dest ...any) error
+}
+
+func (r fakeRow) Scan(dest ...any) error {
+	return r.scanFn(dest...)
+}
+
+type fakeTx struct {
+	pgx.Tx
+	execFn     func(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+	queryRowFn func(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+func (t fakeTx) Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
+	if t.execFn != nil {
+		return t.execFn(ctx, sql, arguments...)
+	}
+	return pgconn.NewCommandTag("UPDATE 1"), nil
+}
+
+func (t fakeTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	return t.queryRowFn(ctx, sql, args...)
+}
+
+func TestBuildFingerprint(t *testing.T) {
+	f1 := idempotency.BuildFingerprint("post", "/api/v1/campaigns/C-1001/claims", nil)
+	f2 := idempotency.BuildFingerprint("POST", "/api/v1/campaigns/C-1001/claims", nil)
+	f3 := idempotency.BuildFingerprint("POST", "/api/v1/campaigns/C-1002/claims", nil)
+
+	if f1 != f2 {
+		t.Fatalf("expected method-insensitive canonical fingerprint match, got %s != %s", f1, f2)
+	}
+	if f1 == f3 {
+		t.Fatal("expected different paths to produce different fingerprints")
 	}
 }
 
-func anyArgs(n int) []any {
-	args := make([]any, n)
-	for i := range args {
-		args[i] = pgxmock.AnyArg()
+func TestReserve(t *testing.T) {
+	fp := idempotency.BuildFingerprint("POST", "/api/v1/campaigns/C-1001/claims", nil)
+	in := idempotency.ReserveInput{
+		ActorID:     "U-2001",
+		Operation:   "CLAIM_VOUCHER",
+		Key:         "clm-rani-c1001-20261125-01",
+		Fingerprint: fp,
 	}
-	return args
-}
-
-func intentColumns() []string {
-	return []string{"fingerprint", "status", "response_status", "response_body", "resource_id", "updated_at"}
-}
-
-func TestStoreReserve(t *testing.T) {
-	const fingerprint = "fp-hash"
 
 	tests := []struct {
-		name            string
-		input           idempotency.Input
-		setup           func(mock pgxmock.PgxConnIface)
-		expected        idempotency.Reservation
-		wantErr         bool
-		wantErrSentinel error
+		name        string
+		tx          pgx.Tx
+		wantOwned   bool
+		wantReplay  bool
+		expectedErr error
 	}{
 		{
-			name:  "reserved - new intent inserted",
-			input: reservationInput(fingerprint),
-			setup: func(mock pgxmock.PgxConnIface) {
-				mock.ExpectExec("INSERT INTO idempotencies").
-					WithArgs(anyArgs(6)...).
-					WillReturnResult(pgxmock.NewResult("INSERT", 1))
+			name: "success - new key acquired",
+			tx: fakeTx{
+				queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
+					return fakeRow{scanFn: func(dest ...any) error {
+						*(dest[0].(*string)) = "IDM-1"
+						return nil
+					}}
+				},
 			},
-			expected: idempotency.Reservation{State: idempotency.StateReserved},
-			wantErr:  false,
+			wantOwned: true,
 		},
 		{
-			name:  "replay - completed outcome returned",
-			input: reservationInput(fingerprint),
-			setup: func(mock pgxmock.PgxConnIface) {
-				mock.ExpectExec("INSERT INTO idempotencies").
-					WithArgs(anyArgs(6)...).
-					WillReturnResult(pgxmock.NewResult("INSERT", 0))
-				mock.ExpectQuery("SELECT fingerprint, status").
-					WithArgs(anyArgs(3)...).
-					WillReturnRows(pgxmock.NewRows(intentColumns()).
-						AddRow(fingerprint, "COMPLETED", 201, []byte(`{"id":"R-7001"}`), "R-7001", time.Now()))
+			name: "error - lock timeout returns REQUEST_IN_PROGRESS",
+			tx: fakeTx{
+				queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
+					if strings.Contains(sql, "INSERT INTO idempotencies") {
+						return fakeRow{scanFn: func(_ ...any) error { return pgx.ErrNoRows }}
+					}
+					return fakeRow{scanFn: func(_ ...any) error { return &pgconn.PgError{Code: "55P03"} }}
+				},
 			},
-			expected: idempotency.Reservation{
-				State:          idempotency.StateReplay,
-				ResponseStatus: 201,
-				ResponseBody:   []byte(`{"id":"R-7001"}`),
-				ResourceID:     "R-7001",
-			},
-			wantErr: false,
+			expectedErr: errs.ErrRequestInProgress,
 		},
 		{
-			name:  "conflict - same key different fingerprint",
-			input: reservationInput(fingerprint),
-			setup: func(mock pgxmock.PgxConnIface) {
-				mock.ExpectExec("INSERT INTO idempotencies").
-					WithArgs(anyArgs(6)...).
-					WillReturnResult(pgxmock.NewResult("INSERT", 0))
-				mock.ExpectQuery("SELECT fingerprint, status").
-					WithArgs(anyArgs(3)...).
-					WillReturnRows(pgxmock.NewRows(intentColumns()).
-						AddRow("different-fingerprint", "COMPLETED", 201, []byte(`{}`), "R-7001", time.Now()))
+			name: "error - different fingerprint returns IDEMPOTENCY_CONFLICT",
+			tx: fakeTx{
+				queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
+					if strings.Contains(sql, "INSERT INTO idempotencies") {
+						return fakeRow{scanFn: func(_ ...any) error { return pgx.ErrNoRows }}
+					}
+					return fakeRow{scanFn: func(dest ...any) error {
+						status := 201
+						*(dest[0].(*string)) = "IDM-1"
+						*(dest[1].(*string)) = "other-fingerprint"
+						*(dest[2].(*string)) = "COMPLETED"
+						*(dest[3].(**int)) = &status
+						*(dest[4].(*[]byte)) = []byte(`{"code":"CLAIM_CREATED"}`)
+						*(dest[5].(*string)) = "V-5001"
+						*(dest[6].(*bool)) = false
+						return nil
+					}}
+				},
 			},
-			expected: idempotency.Reservation{State: idempotency.StateConflict},
-			wantErr:  false,
+			expectedErr: errs.ErrIdempotencyConflict,
 		},
 		{
-			name:  "in progress - fresh intent blocks key",
-			input: reservationInput(fingerprint),
-			setup: func(mock pgxmock.PgxConnIface) {
-				mock.ExpectExec("INSERT INTO idempotencies").
-					WithArgs(anyArgs(6)...).
-					WillReturnResult(pgxmock.NewResult("INSERT", 0))
-				mock.ExpectQuery("SELECT fingerprint, status").
-					WithArgs(anyArgs(3)...).
-					WillReturnRows(pgxmock.NewRows(intentColumns()).
-						AddRow(fingerprint, "IN_PROGRESS", 0, []byte(`{}`), "", time.Now()))
+			name: "success - completed record returns stored replay",
+			tx: fakeTx{
+				queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
+					if strings.Contains(sql, "INSERT INTO idempotencies") {
+						return fakeRow{scanFn: func(_ ...any) error { return pgx.ErrNoRows }}
+					}
+					return fakeRow{scanFn: func(dest ...any) error {
+						status := 201
+						*(dest[0].(*string)) = "IDM-1"
+						*(dest[1].(*string)) = fp
+						*(dest[2].(*string)) = "COMPLETED"
+						*(dest[3].(**int)) = &status
+						*(dest[4].(*[]byte)) = []byte(`{"code":"CLAIM_CREATED"}`)
+						*(dest[5].(*string)) = "V-5001"
+						*(dest[6].(*bool)) = false
+						return nil
+					}}
+				},
 			},
-			expected: idempotency.Reservation{State: idempotency.StateInProgress},
-			wantErr:  false,
-		},
-		{
-			name:  "reserved - stale in progress intent taken over",
-			input: reservationInput(fingerprint),
-			setup: func(mock pgxmock.PgxConnIface) {
-				mock.ExpectExec("INSERT INTO idempotencies").
-					WithArgs(anyArgs(6)...).
-					WillReturnResult(pgxmock.NewResult("INSERT", 0))
-				mock.ExpectQuery("SELECT fingerprint, status").
-					WithArgs(anyArgs(3)...).
-					WillReturnRows(pgxmock.NewRows(intentColumns()).
-						AddRow(fingerprint, "IN_PROGRESS", 0, []byte(`{}`), "", time.Now().Add(-11*time.Minute)))
-				mock.ExpectExec("UPDATE idempotencies").
-					WithArgs(anyArgs(5)...).
-					WillReturnResult(pgxmock.NewResult("UPDATE", 1))
-			},
-			expected: idempotency.Reservation{State: idempotency.StateReserved},
-			wantErr:  false,
-		},
-		{
-			name:  "error - insert fails",
-			input: reservationInput(fingerprint),
-			setup: func(mock pgxmock.PgxConnIface) {
-				mock.ExpectExec("INSERT INTO idempotencies").
-					WithArgs(anyArgs(6)...).
-					WillReturnError(errors.New("db down"))
-			},
-			wantErr: true,
-		},
-		{
-			name:  "error - retry insert conflicted again",
-			input: reservationInput(fingerprint),
-			setup: func(mock pgxmock.PgxConnIface) {
-				mock.ExpectExec("INSERT INTO idempotencies").
-					WithArgs(anyArgs(6)...).
-					WillReturnResult(pgxmock.NewResult("INSERT", 0))
-				mock.ExpectQuery("SELECT fingerprint, status").
-					WithArgs(anyArgs(3)...).
-					WillReturnError(pgx.ErrNoRows)
-				mock.ExpectExec("INSERT INTO idempotencies").
-					WithArgs(anyArgs(6)...).
-					WillReturnResult(pgxmock.NewResult("INSERT", 0))
-			},
-			wantErr:         true,
-			wantErrSentinel: idempotency.ErrReserveFailed,
+			wantOwned:  false,
+			wantReplay: true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			mock, err := pgxmock.NewConn()
-			require.NoError(t, err)
-			tt.setup(mock)
-
-			store := idempotency.NewStore(mock)
-			reservation, err := store.Reserve(context.Background(), tt.input)
-
-			if tt.wantErr {
-				require.Error(t, err)
-				if tt.wantErrSentinel != nil {
-					assert.ErrorIs(t, err, tt.wantErrSentinel)
+			res, err := idempotency.Reserve(context.Background(), tt.tx, in)
+			if tt.expectedErr != nil {
+				if !errors.Is(err, tt.expectedErr) {
+					t.Fatalf("expected %v, got %v", tt.expectedErr, err)
 				}
-				assert.NoError(t, mock.ExpectationsWereMet())
 				return
 			}
-
-			require.NoError(t, err)
-			assert.Equal(t, tt.expected, reservation)
-			assert.NoError(t, mock.ExpectationsWereMet())
-		})
-	}
-}
-
-func TestStoreSaveOutcome(t *testing.T) {
-	outcome := idempotency.Outcome{
-		ActorID:        "U-3001",
-		Operation:      "REDEEM_VOUCHER",
-		Key:            "rdm-dewi-v5001-20261125-01",
-		ResponseStatus: 201,
-		ResponseBody:   []byte(`{"id":"R-7001"}`),
-		ResourceID:     "R-7001",
-	}
-
-	tests := []struct {
-		name    string
-		outcome idempotency.Outcome
-		setup   func(mock pgxmock.PgxConnIface)
-		wantErr bool
-	}{
-		{
-			name:    "success - outcome persisted",
-			outcome: outcome,
-			setup: func(mock pgxmock.PgxConnIface) {
-				mock.ExpectExec("UPDATE idempotencies").
-					WithArgs(anyArgs(6)...).
-					WillReturnResult(pgxmock.NewResult("UPDATE", 1))
-			},
-			wantErr: false,
-		},
-		{
-			name:    "error - intent row missing",
-			outcome: outcome,
-			setup: func(mock pgxmock.PgxConnIface) {
-				mock.ExpectExec("UPDATE idempotencies").
-					WithArgs(anyArgs(6)...).
-					WillReturnResult(pgxmock.NewResult("UPDATE", 0))
-			},
-			wantErr: true,
-		},
-		{
-			name:    "error - database failure",
-			outcome: outcome,
-			setup: func(mock pgxmock.PgxConnIface) {
-				mock.ExpectExec("UPDATE idempotencies").
-					WithArgs(anyArgs(6)...).
-					WillReturnError(errors.New("db down"))
-			},
-			wantErr: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			mock, err := pgxmock.NewConn()
-			require.NoError(t, err)
-			tt.setup(mock)
-
-			store := idempotency.NewStore(mock)
-			err = store.SaveOutcome(context.Background(), tt.outcome)
-
-			if tt.wantErr {
-				require.Error(t, err)
-				assert.NoError(t, mock.ExpectationsWereMet())
-				return
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
 			}
-			require.NoError(t, err)
-			assert.NoError(t, mock.ExpectationsWereMet())
+			if res.Owned != tt.wantOwned {
+				t.Fatalf("expected Owned=%v, got %v", tt.wantOwned, res.Owned)
+			}
+			if tt.wantReplay && res.Stored == nil {
+				t.Fatal("expected stored outcome for replay")
+			}
 		})
 	}
 }

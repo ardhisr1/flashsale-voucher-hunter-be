@@ -4,49 +4,45 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"strings"
 	"time"
 )
 
-// ErrInvalidCursor is returned when a cursor cannot be decoded or is malformed.
-var ErrInvalidCursor = errors.New("invalid pagination cursor")
+var errInvalidCursor = errors.New("invalid pagination cursor")
 
-// MaxCursorLength bounds the accepted opaque cursor size before decoding.
-const MaxCursorLength = 512
-
-// Cursor is an opaque keyset continuation token.
-// It carries the sort key of the last item on the previous page:
-// (AfterClaimedAt, AfterID) with claimed_at DESC, id DESC ordering.
+// Cursor represents an opaque keyset pagination marker.
 type Cursor struct {
-	AfterClaimedAt time.Time `json:"c"`
-	AfterID        string    `json:"i"`
+	Timestamp time.Time `json:"t"`
+	ID        string    `json:"id"`
 }
 
-// Encode serializes the cursor into an opaque URL-safe string.
-func Encode(c Cursor) (string, error) {
-	raw, err := json.Marshal(c)
-	if err != nil {
-		return "", fmt.Errorf("encode cursor: %w", err)
+// EncodeCursor serializes a Cursor to an opaque URL-safe base64 token.
+func EncodeCursor(c Cursor) (string, error) {
+	if strings.TrimSpace(c.ID) == "" || c.Timestamp.IsZero() {
+		return "", errInvalidCursor
 	}
-	return base64.RawURLEncoding.EncodeToString(raw), nil
+	payload, err := json.Marshal(c)
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(payload), nil
 }
 
-// Decode parses an opaque cursor produced by Encode.
-// Returns ErrInvalidCursor for empty, oversized, or malformed values.
-func Decode(value string) (Cursor, error) {
-	if value == "" || len(value) > MaxCursorLength {
-		return Cursor{}, ErrInvalidCursor
+// DecodeCursor deserializes an opaque cursor token and validates its fields.
+func DecodeCursor(raw string) (Cursor, error) {
+	if strings.TrimSpace(raw) == "" {
+		return Cursor{}, errInvalidCursor
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(value)
+	decoded, err := base64.RawURLEncoding.DecodeString(raw)
 	if err != nil {
-		return Cursor{}, ErrInvalidCursor
+		return Cursor{}, errInvalidCursor
 	}
 	var c Cursor
-	if err := json.Unmarshal(raw, &c); err != nil {
-		return Cursor{}, ErrInvalidCursor
+	if err := json.Unmarshal(decoded, &c); err != nil {
+		return Cursor{}, errInvalidCursor
 	}
-	if c.AfterID == "" || c.AfterClaimedAt.IsZero() {
-		return Cursor{}, ErrInvalidCursor
+	if strings.TrimSpace(c.ID) == "" || c.Timestamp.IsZero() {
+		return Cursor{}, errInvalidCursor
 	}
 	return c, nil
 }

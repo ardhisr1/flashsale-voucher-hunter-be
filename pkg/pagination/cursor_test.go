@@ -1,91 +1,64 @@
 package pagination_test
 
 import (
-	"encoding/base64"
 	"testing"
 	"time"
 
 	"goproject/pkg/pagination"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
-func TestCursorEncodeDecode(t *testing.T) {
-	tests := []struct {
-		name    string
-		cursor  pagination.Cursor
-		wantErr bool
-	}{
-		{
-			name:    "success - roundtrip with claimed time and id",
-			cursor:  pagination.Cursor{AfterClaimedAt: time.Date(2026, 11, 25, 5, 0, 0, 0, time.UTC), AfterID: "V-5001"},
-			wantErr: false,
-		},
-		{
-			name:    "success - roundtrip with nano precision time",
-			cursor:  pagination.Cursor{AfterClaimedAt: time.Date(2026, 11, 25, 5, 0, 0, 123456789, time.UTC), AfterID: "V-9999"},
-			wantErr: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			encoded, err := pagination.Encode(tt.cursor)
-			require.NoError(t, err)
-
-			decoded, err := pagination.Decode(encoded)
-			require.NoError(t, err)
-			assert.Equal(t, tt.cursor, decoded)
-		})
-	}
-}
-
-func TestDecode(t *testing.T) {
-	garbageJSON := base64.RawURLEncoding.EncodeToString([]byte("not-json"))
-	missingID := base64.RawURLEncoding.EncodeToString([]byte(`{"c":"2026-11-25T05:00:00Z"}`))
+func TestEncodeAndDecodeCursor(t *testing.T) {
+	ts := time.Date(2026, 11, 25, 12, 0, 0, 0, time.FixedZone("WIB", 7*3600))
 
 	tests := []struct {
-		name    string
-		value   string
-		wantErr bool
+		name     string
+		cursor   pagination.Cursor
+		raw      string
+		wantErr  bool
+		roundTrp bool
 	}{
 		{
-			name:    "error - empty value",
-			value:   "",
+			name: "success - roundtrip cursor",
+			cursor: pagination.Cursor{
+				Timestamp: ts,
+				ID:        "C-1001",
+			},
+			wantErr:  false,
+			roundTrp: true,
+		},
+		{
+			name:    "error - invalid base64",
+			raw:     "!!!not-valid-base64!!!",
 			wantErr: true,
 		},
 		{
-			name:    "error - malformed base64",
-			value:   "!!!not-base64!!!",
-			wantErr: true,
-		},
-		{
-			name:    "error - valid base64 but garbage json",
-			value:   garbageJSON,
-			wantErr: true,
-		},
-		{
-			name:    "error - json missing after id",
-			value:   missingID,
-			wantErr: true,
-		},
-		{
-			name:    "error - oversized value",
-			value:   base64.RawURLEncoding.EncodeToString(make([]byte, 1024)),
+			name:    "error - invalid json payload",
+			raw:     "bm90LWpzb24",
 			wantErr: true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := pagination.Decode(tt.value)
+			raw := tt.raw
+			if tt.roundTrp {
+				var err error
+				raw, err = pagination.EncodeCursor(tt.cursor)
+				if err != nil {
+					t.Fatalf("unexpected encode error: %v", err)
+				}
+			}
+
+			got, err := pagination.DecodeCursor(raw)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("wantErr=%v, got err=%v", tt.wantErr, err)
+			}
 			if tt.wantErr {
-				require.Error(t, err)
-				assert.ErrorIs(t, err, pagination.ErrInvalidCursor)
 				return
 			}
-			require.NoError(t, err)
+			if got.ID != tt.cursor.ID || !got.Timestamp.Equal(tt.cursor.Timestamp) {
+				t.Fatalf("expected (%v, %s), got (%v, %s)", tt.cursor.Timestamp, tt.cursor.ID, got.Timestamp, got.ID)
+			}
 		})
 	}
 }

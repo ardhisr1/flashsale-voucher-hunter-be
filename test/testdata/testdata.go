@@ -7,25 +7,20 @@ import (
 	"goproject/domain/enum"
 )
 
-// Voucher builds a voucher fixture for tests.
-func Voucher(id, campaignID, customerID string, state enum.VoucherState, claimedAt, expiresAt time.Time, redeemedAt *time.Time) entity.Voucher {
-	return entity.Voucher{
-		ID:         id,
-		CampaignID: campaignID,
-		CustomerID: customerID,
-		State:      state,
-		ClaimedAt:  claimedAt,
-		ExpiresAt:  expiresAt,
-		RedeemedAt: redeemedAt,
+// Voucher builds a valid voucher fixture via the domain constructor.
+// Panics on invalid input so tests fail loudly on bad fixtures.
+func Voucher(id, campaignID, campaignTitle, merchantName, customerID, codeHash string, claimedAt, expiresAt time.Time) entity.Voucher {
+	voucher, err := entity.NewClaimedVoucher(id, campaignID, campaignTitle, merchantName, customerID, codeHash, nil, claimedAt, expiresAt)
+	if err != nil {
+		panic(err)
 	}
+	return voucher
 }
 
-// User builds a user fixture for tests.
-func User(id, name, email string, role enum.UserRole) entity.User {
-	return entity.User{
-		ID:    id,
-		Name:  name,
-		Email: email,
-		Role:  role,
+// Actor builds an authenticated actor fixture.
+func Actor(userID string, role enum.Role) entity.Actor {
+	return entity.Actor{
+		UserID: userID,
+		Role:   role,
 	}
 }

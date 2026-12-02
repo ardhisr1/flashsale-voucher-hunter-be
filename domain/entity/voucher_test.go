@@ -4,84 +4,78 @@ import (
 	"testing"
 	"time"
 
+	"goproject/domain/entity"
 	"goproject/domain/enum"
-	"goproject/test/testdata"
-
-	"github.com/stretchr/testify/assert"
 )
 
-var jakarta = time.FixedZone("WIB", 7*60*60)
-
-func TestVoucherEffectiveStatus(t *testing.T) {
-	expiresAt := time.Date(2026, 11, 25, 16, 59, 0, 0, jakarta)
-	claimedAt := expiresAt.Add(-6 * time.Hour)
-	redeemedAt := claimedAt.Add(10 * time.Minute)
+func TestNewClaimedVoucher(t *testing.T) {
+	now := time.Date(2026, 11, 25, 12, 0, 7, 0, time.FixedZone("WIB", 7*3600))
+	exp := time.Date(2026, 11, 25, 23, 59, 0, 0, time.FixedZone("WIB", 7*3600))
 
 	tests := []struct {
-		name          string
-		state         enum.VoucherState
-		redeemedAt    *time.Time
-		now           time.Time
-		expectedState enum.VoucherStatus
+		name       string
+		id         string
+		campaignID string
+		customerID string
+		codeHash   string
+		claimedAt  time.Time
+		expiresAt  time.Time
+		wantErr    bool
 	}{
 		{
-			name:          "active before expiry",
-			state:         enum.VoucherStateActive,
-			now:           expiresAt.Add(-time.Minute),
-			expectedState: enum.VoucherStatusActive,
+			name:       "success - valid active voucher",
+			id:         "V-5001",
+			campaignID: "C-1001",
+			customerID: "U-2001",
+			codeHash:   "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			claimedAt:  now,
+			expiresAt:  exp,
+			wantErr:    false,
 		},
 		{
-			name:          "expired exactly at exclusive expiry boundary",
-			state:         enum.VoucherStateActive,
-			now:           expiresAt,
-			expectedState: enum.VoucherStatusExpired,
+			name:       "error - missing customer ID",
+			id:         "V-5001",
+			campaignID: "C-1001",
+			customerID: "",
+			codeHash:   "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			claimedAt:  now,
+			expiresAt:  exp,
+			wantErr:    true,
 		},
 		{
-			name:          "expired after expiry",
-			state:         enum.VoucherStateActive,
-			now:           expiresAt.Add(time.Minute),
-			expectedState: enum.VoucherStatusExpired,
-		},
-		{
-			name:          "redeemed stays redeemed before expiry",
-			state:         enum.VoucherStateRedeemed,
-			redeemedAt:    &redeemedAt,
-			now:           expiresAt.Add(-time.Minute),
-			expectedState: enum.VoucherStatusRedeemed,
-		},
-		{
-			name:          "redeemed stays redeemed after expiry (VL04)",
-			state:         enum.VoucherStateRedeemed,
-			redeemedAt:    &redeemedAt,
-			now:           expiresAt.Add(time.Hour),
-			expectedState: enum.VoucherStatusRedeemed,
+			name:       "error - expiresAt not after claimedAt",
+			id:         "V-5001",
+			campaignID: "C-1001",
+			customerID: "U-2001",
+			codeHash:   "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			claimedAt:  now,
+			expiresAt:  now,
+			wantErr:    true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			voucher := testdata.Voucher("V-5001", "C-1001", "U-2001", tt.state, claimedAt, expiresAt, tt.redeemedAt)
-
-			assert.Equal(t, tt.expectedState, voucher.EffectiveStatus(tt.now))
+			v, err := entity.NewClaimedVoucher(
+				tt.id,
+				tt.campaignID,
+				"Lunch Rush - Pizza 50%",
+				"Pizza Palazzo",
+				tt.customerID,
+				tt.codeHash,
+				[]byte("encrypted"),
+				tt.claimedAt,
+				tt.expiresAt,
+			)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("wantErr=%v, got err=%v", tt.wantErr, err)
+			}
+			if tt.wantErr {
+				return
+			}
+			if v.State != enum.VoucherStateActive || v.RedeemedAt != nil {
+				t.Fatalf("expected ACTIVE voucher with nil RedeemedAt, got %+v", v)
+			}
 		})
 	}
-}
-
-func TestVoucherView(t *testing.T) {
-	now := time.Date(2026, 11, 25, 12, 2, 12, 0, jakarta)
-	expiresAt := now.Add(11 * time.Hour)
-	claimedAt := now.Add(-2 * time.Minute)
-
-	voucher := testdata.Voucher("V-5001", "C-1001", "U-2001", enum.VoucherStateActive, claimedAt, expiresAt, nil)
-
-	view := voucher.View("Lunch Rush – Pizza 50%", "Pizza Palazzo", now)
-
-	assert.Equal(t, "V-5001", view.ID)
-	assert.Equal(t, "C-1001", view.CampaignID)
-	assert.Equal(t, "Lunch Rush – Pizza 50%", view.CampaignTitle)
-	assert.Equal(t, "Pizza Palazzo", view.MerchantName)
-	assert.Equal(t, enum.VoucherStatusActive, view.Status)
-	assert.Equal(t, claimedAt, view.ClaimedAt)
-	assert.Equal(t, expiresAt, view.ExpiresAt)
-	assert.Nil(t, view.RedeemedAt)
 }

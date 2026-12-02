@@ -2,34 +2,33 @@ package repository
 
 import (
 	"context"
+	"time"
 
 	"goproject/domain/entity"
 	"goproject/domain/enum"
-	"goproject/pkg/errs"
-	"goproject/pkg/pagination"
 )
 
-var ErrFetchWallet = errs.CodeError{Value: "FAILED_FETCH_WALLET", Type: errs.Technical}
-
-// WalletListParams carries the customer wallet query boundary.
-// Status filters by effective state before pagination; cursor is the opaque keyset token.
-type WalletListParams struct {
-	CustomerID string
-	Status     *enum.VoucherStatus
-	Cursor     *pagination.Cursor
-	Limit      int
+// WalletFilter holds validated filter and pagination criteria for the customer wallet.
+// Status filters by effective state before pagination; the cursor pair follows the
+// claimed_at DESC, id DESC keyset ordering.
+type WalletFilter struct {
+	CustomerID      string
+	Status          *enum.VoucherStatus
+	CursorTimestamp *time.Time
+	CursorID        string
+	Limit           int
 }
 
-// WalletPage is one page of the customer wallet listing.
+// WalletListResult represents one page of customer vouchers at a server snapshot.
 // NextCursor is nil when no further page exists (VL08).
-type WalletPage struct {
-	Items      []entity.VoucherView
+type WalletListResult struct {
+	Items      []entity.Voucher
 	NextCursor *string
+	ServerTime time.Time
 }
 
-// WalletReadRepository defines read access to the customer voucher wallet.
-type WalletReadRepository interface {
-	// ListByCustomer returns one page of vouchers owned by the given customer,
-	// projected with campaign title and merchant name in a single JOIN query.
-	ListByCustomer(ctx context.Context, params WalletListParams) (WalletPage, error)
+// WalletRepository defines read operations for the customer voucher wallet.
+// Results never expose code hashes or protected codes (VL09).
+type WalletRepository interface {
+	ListByCustomer(ctx context.Context, filter WalletFilter) (WalletListResult, error)
 }

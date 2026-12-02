@@ -1,12 +1,35 @@
 package router
 
-import "github.com/SALT-Indonesia/salt-pkg/httpmanager"
+import (
+	"goproject/application/usecase/catalog"
+	"goproject/application/usecase/claim"
+	"goproject/delivery/http/cataloghandler"
+	"goproject/delivery/http/claimhandler"
+	"goproject/infrastructure/repository/catalogrepo"
+	"goproject/infrastructure/repository/claimrepo"
 
-// RegisterBE1 wires the campaign catalog and claim endpoints.
-// Owned exclusively by BE-1 (branch feat/be1-catalog-claim):
-// GET /api/v1/campaigns, GET /api/v1/campaigns/{campaignId},
-// POST /api/v1/campaigns/{campaignId}/claims.
+	"github.com/SALT-Indonesia/salt-pkg/httpmanager"
+)
+
+// RegisterBE1 wires and registers BE-1 endpoints (campaigns, campaign-detail, claims).
 func RegisterBE1(server *httpmanager.Server, deps SharedDeps) {
-	_ = server
-	_ = deps
+	catalogRepo := catalogrepo.CatalogRepositoryPGSQL{
+		Pool: deps.Pool,
+	}
+	claimRepo := claimrepo.ClaimRepositoryPGSQL{
+		Pool:   deps.Pool,
+		Hasher: deps.Hasher,
+		Cipher: deps.Cipher,
+	}
+
+	catalogUC := catalog.UseCase{
+		CatalogRepository: catalogRepo,
+	}
+	claimUC := claim.UseCase{
+		ClaimRepository: claimRepo,
+	}
+
+	server.Handle("/api/v1/campaigns", cataloghandler.NewListCampaignsHandler(catalogUC))
+	server.Handle("/api/v1/campaigns/{campaignId}", cataloghandler.NewGetCampaignHandler(catalogUC))
+	server.Handle("/api/v1/campaigns/{campaignId}/claims", claimhandler.NewClaimVoucherHandler(claimUC, deps.AllowedOrigins))
 }

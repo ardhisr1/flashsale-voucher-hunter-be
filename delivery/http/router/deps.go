@@ -1,18 +1,15 @@
 package router
 
-import "github.com/jackc/pgx/v5/pgxpool"
+import (
+	"goproject/pkg/vouchercode"
 
-// Config carries runtime settings resolved from environment in cmd/app.
-type Config struct {
-	SessionCookieName  string
-	TrustedOrigins     []string
-	VoucherCodeHMACKey string
-}
+	"github.com/jackc/pgx/v5/pgxpool"
+)
 
-// SharedDeps bundles the infrastructure handles shared by both BE routers.
-// The localizer middleware is applied server-wide in cmd/app, so routers
-// only need the pool and configuration.
+// SharedDeps contains Phase 0 shared infrastructure dependencies passed to isolated BE routers.
 type SharedDeps struct {
-	Pool   *pgxpool.Pool
-	Config Config
+	Pool           *pgxpool.Pool
+	Hasher         *vouchercode.Hasher
+	Cipher         *vouchercode.Cipher
+	AllowedOrigins []string
 }

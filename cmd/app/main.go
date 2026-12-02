@@ -6,10 +6,14 @@ import (
 	"os"
 	"strings"
 
+	"goproject/application/usecase"
 	"goproject/delivery/http/middleware"
 	"goproject/delivery/http/router"
+	"goproject/delivery/http/samplehandler"
+	"goproject/infrastructure/repository/yourrepository"
 	"goproject/pkg/httpresponse"
 	"goproject/pkg/validation"
+	"goproject/pkg/vouchercode"
 	"goproject/translations"
 
 	"github.com/SALT-Indonesia/salt-pkg/httpmanager"
@@ -20,21 +24,35 @@ import (
 	"github.com/pelletier/go-toml/v2"
 	"github.com/spf13/cast"
 	"golang.org/x/text/language"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 )
 
 const (
-	defaultSessionCookieName  = "fvh_session"
-	defaultTrustedOrigins     = "http://localhost:3000"
-	defaultVoucherCodeHMACKey = "dev-flash-voucher-hmac-key"
-	defaultEnabledModules     = "all"
+	moduleAll = "all"
+	moduleBE1 = "be1"
+	moduleBE2 = "be2"
 )
 
-func main() {
-	_ = godotenv.Load()
+func envOrDefault(key, fallback string) string {
+	if val := strings.TrimSpace(os.Getenv(key)); val != "" {
+		return val
+	}
+	return fallback
+}
 
-	// Initialize validator at startup
-	validation.Init()
+func splitCSV(raw string) []string {
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
 
+func initLocalizer() httpresponse.Localizer {
 	bundle := i18n.NewBundle(language.English)
 	bundle.RegisterUnmarshalFunc("toml", toml.Unmarshal)
 
@@ -45,57 +63,87 @@ func main() {
 		log.Panic(err)
 	}
 
-	localizer := httpresponse.Localizer{
+	return httpresponse.Localizer{
 		EN: i18n.NewLocalizer(bundle, "en"),
 		ID: i18n.NewLocalizer(bundle, "id"),
 	}
+}
 
-	pool, err := pgxpool.New(context.Background(), os.Getenv("DATABASE"))
+func initCipher() *vouchercode.Cipher {
+	encKey := strings.TrimSpace(os.Getenv("VOUCHER_CODE_ENC_KEY"))
+	if encKey == "" {
+		return nil
+	}
+	cipher, err := vouchercode.NewCipher([]byte(encKey))
+	if err != nil {
+		log.Panic(err)
+	}
+	return cipher
+}
+
+func main() {
+	_ = godotenv.Load()
+
+	validation.Init()
+	localizer := initLocalizer()
+
+	dsn := os.Getenv("DATABASE")
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	if err != nil {
+		log.Panic(err)
+	}
+
+	pool, err := pgxpool.New(context.Background(), dsn)
 	if err != nil {
 		log.Panic(err)
 	}
 	defer pool.Close()
 
+	hasher, err := vouchercode.NewHasher([]byte(envOrDefault("VOUCHER_CODE_HMAC_KEY", vouchercode.DefaultDevHMACKey)))
+	if err != nil {
+		log.Panic(err)
+	}
+
+	yourRepository := yourrepository.YourRepositoryGORM{
+		DB: db,
+	}
+	sampleUseCase := usecase.SampleUseCase{
+		YourReadRepository:  yourRepository,
+		YourWriteRepository: yourRepository,
+	}
+
 	lmApp := logmanager.NewApplication(
-		logmanager.WithAppName("FlashVoucherHunter"),
+		logmanager.WithAppName(envOrDefault("APP_NAME", "flashsale-voucher-hunter-be")),
 	)
 
-	corsAllowedOrigins := strings.Split(os.Getenv("CORS_ALLOWED_ORIGINS"), ",")
-	corsAllowedMethods := strings.Split(os.Getenv("CORS_ALLOWED_METHODS"), ",")
-	corsAllowedHeaders := strings.Split(os.Getenv("CORS_ALLOWED_HEADERS"), ",")
+	corsAllowedOrigins := splitCSV(os.Getenv("CORS_ALLOWED_ORIGINS"))
+	corsAllowedMethods := splitCSV(os.Getenv("CORS_ALLOWED_METHODS"))
+	corsAllowedHeaders := splitCSV(os.Getenv("CORS_ALLOWED_HEADERS"))
 	corsAllowCredentials := cast.ToBool(os.Getenv("CORS_ALLOW_CREDENTIALS"))
+	trustedOrigins := splitCSV(envOrDefault("TRUSTED_ORIGINS", "http://localhost:3000"))
 
 	server := httpmanager.NewServer(lmApp)
 	server.EnableCORS(corsAllowedOrigins, corsAllowedMethods, corsAllowedHeaders, corsAllowCredentials)
+	server.Use(middleware.RequestContext())
 	server.Use(middleware.Localizer(localizer))
-	server.Use(middleware.RequestID)
+	server.Use(middleware.SessionAuth(pool))
+	server.Handle("/your-entity/{id}", samplehandler.NewGetByIDHandler(sampleUseCase))
+	server.Handle("/your-entity", samplehandler.NewCreateHandler(sampleUseCase))
 
 	deps := router.SharedDeps{
-		Pool: pool,
-		Config: router.Config{
-			SessionCookieName:  envOrDefault("SESSION_COOKIE_NAME", defaultSessionCookieName),
-			TrustedOrigins:     strings.Split(envOrDefault("TRUSTED_ORIGINS", defaultTrustedOrigins), ","),
-			VoucherCodeHMACKey: envOrDefault("VOUCHER_CODE_HMAC_KEY", defaultVoucherCodeHMACKey),
-		},
+		Pool:           pool,
+		Hasher:         hasher,
+		Cipher:         initCipher(),
+		AllowedOrigins: trustedOrigins,
 	}
 
-	switch strings.TrimSpace(os.Getenv("ENABLED_MODULES")) {
-	case "be1":
+	enabled := strings.ToLower(envOrDefault("ENABLED_MODULES", moduleAll))
+	if enabled == moduleAll || enabled == moduleBE1 {
 		router.RegisterBE1(server, deps)
-	case "be2":
-		router.RegisterBE2(server, deps)
-	default:
-		router.RegisterBE1(server, deps)
+	}
+	if enabled == moduleAll || enabled == moduleBE2 {
 		router.RegisterBE2(server, deps)
 	}
 
 	log.Panic(server.Start())
-}
-
-func envOrDefault(key, fallback string) string {
-	value := strings.TrimSpace(os.Getenv(key))
-	if value == "" {
-		return fallback
-	}
-	return value
 }

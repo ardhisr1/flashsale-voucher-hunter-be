@@ -3,42 +3,57 @@ package middleware
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"goproject/domain/entity"
-	"goproject/domain/repository"
-	"goproject/pkg/errs"
-	"goproject/pkg/httpresponse"
+	"goproject/domain/enum"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type userContextKey struct{}
+const SessionCookieName = "fvh_session"
 
-// SessionAuth resolves the fvh_session cookie into an authenticated user and
-// rejects the request with 401 UNAUTHENTICATED when the session is missing,
-// unknown, or expired (VL01, MV01, MR01).
-func SessionAuth(sessions repository.SessionReadRepository, cookieName string) func(http.Handler) http.Handler {
+type actorCtxKey struct{}
+
+// SessionAuth resolves the fvh_session cookie against PostgreSQL sessions/users tables
+// and attaches an authenticated Actor to the context when present and valid.
+// Endpoints remain responsible for requiring authentication or specific roles.
+func SessionAuth(pool *pgxpool.Pool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			cookie, err := r.Cookie(cookieName)
-			if err != nil || cookie.Value == "" {
-				httpresponse.WriteError(r.Context(), w, errs.ErrUnauthenticated)
+			cookie, err := r.Cookie(SessionCookieName)
+			if err != nil || strings.TrimSpace(cookie.Value) == "" || pool == nil {
+				next.ServeHTTP(w, r)
 				return
 			}
 
-			user, _, err := sessions.FindActiveUserByToken(r.Context(), cookie.Value)
-			if err != nil {
-				httpresponse.WriteError(r.Context(), w, errs.ErrUnauthenticated)
+			const querySQL = `
+				SELECT u.id, u.role
+				FROM sessions s
+				JOIN users u ON u.id = s.user_id
+				WHERE s.token = $1 AND s.expires_at > clock_timestamp()`
+
+			var (
+				userID string
+				role   string
+			)
+			if err := pool.QueryRow(r.Context(), querySQL, strings.TrimSpace(cookie.Value)).Scan(&userID, &role); err != nil {
+				next.ServeHTTP(w, r)
 				return
 			}
 
-			ctx := context.WithValue(r.Context(), userContextKey{}, user)
+			actor := entity.Actor{
+				UserID: userID,
+				Role:   enum.Role(role),
+			}
+			ctx := context.WithValue(r.Context(), actorCtxKey{}, actor)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 }
 
-// UserFromContext returns the authenticated user injected by SessionAuth.
-// The second return value is false when no authenticated user is present.
-func UserFromContext(ctx context.Context) (*entity.User, bool) {
-	user, ok := ctx.Value(userContextKey{}).(*entity.User)
-	return user, ok && user != nil
+// ActorFromContext retrieves the authenticated Actor from context if present.
+func ActorFromContext(ctx context.Context) (entity.Actor, bool) {
+	actor, ok := ctx.Value(actorCtxKey{}).(entity.Actor)
+	return actor, ok
 }

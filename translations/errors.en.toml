@@ -100,3 +100,50 @@ other = "{{.Field}} must be one of: {{.Param}}"
 
 [FIELD_IS_INVALID]
 other = "{{.Field}} is invalid"
+
+# Flash Voucher Hunter API errors
+[REQUEST_INVALID]
+other = "Request fields or headers are invalid."
+
+[UNAUTHENTICATED]
+other = "Sign in to continue."
+
+[FORBIDDEN]
+other = "This action is outside your access scope."
+
+[RESOURCE_NOT_FOUND]
+other = "Resource not found."
+
+[CAMPAIGN_NOT_LIVE]
+other = "Campaign is not open for claims."
+
+[SOLD_OUT]
+other = "All vouchers have been issued."
+
+[CLAIM_LIMIT_REACHED]
+other = "Customer issuance limit reached."
+
+[IDEMPOTENCY_CONFLICT]
+other = "Key was used with a different request."
+
+[REQUEST_IN_PROGRESS]
+other = "Request is still being processed; retry with the same key."
+
+[RATE_LIMITED]
+other = "Too many requests; retry after the indicated delay."
+
+[SERVER_ERROR]
+other = "An unexpected error occurred."
+
+[TEMPORARILY_UNAVAILABLE]
+other = "The service is temporarily unavailable."
+
+# BE-2 merchant redemption contract errors
+[ALREADY_REDEEMED]
+other = "Voucher has already been redeemed."
+
+[VOUCHER_EXPIRED]
+other = "Voucher has expired."
+
+[BELOW_MINIMUM]
+other = "Bill amount is below the campaign minimum."

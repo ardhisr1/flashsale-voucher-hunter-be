@@ -12,17 +12,17 @@ const (
 	Technical
 	// NotFound represents that the requested data cannot be found
 	NotFound
-	// Unauthorized represents missing, invalid, or expired authentication (HTTP 401)
-	Unauthorized
-	// Forbidden represents insufficient access scope or role (HTTP 403)
+	// Unauthenticated represents missing, invalid, or expired session credentials
+	Unauthenticated
+	// Forbidden represents unauthorized role, scope, or origin access
 	Forbidden
-	// Conflict represents a state conflict with the current resource state (HTTP 409)
+	// Conflict represents resource state or idempotency conflicts
 	Conflict
-	// Unprocessable represents a semantically invalid request against business rules (HTTP 422)
+	// Unprocessable represents semantic business rule rejections
 	Unprocessable
-	// RateLimited represents too many requests (HTTP 429)
+	// RateLimited represents rate limit throttling
 	RateLimited
-	// Unavailable represents a temporarily unavailable service (HTTP 503)
+	// Unavailable represents temporary service unavailability
 	Unavailable
 )
 
@@ -35,8 +35,8 @@ func (t Type) String() string {
 		return "TECHNICAL"
 	case NotFound:
 		return "NOT_FOUND"
-	case Unauthorized:
-		return "UNAUTHORIZED"
+	case Unauthenticated:
+		return "UNAUTHENTICATED"
 	case Forbidden:
 		return "FORBIDDEN"
 	case Conflict:
@@ -61,7 +61,7 @@ func (t Type) HTTPStatusCode() int {
 		return http.StatusInternalServerError
 	case NotFound:
 		return http.StatusNotFound
-	case Unauthorized:
+	case Unauthenticated:
 		return http.StatusUnauthorized
 	case Forbidden:
 		return http.StatusForbidden
