@@ -8,6 +8,40 @@ other = "alamat email tidak valid"
 [YOUR_ENTITY_NOT_FOUND]
 other = "entitas Anda tidak ditemukan"
 
+# BE-2 Business Errors (wallet listing, merchant validation, merchant redemption)
+[UNAUTHENTICATED]
+other = "masuk untuk melanjutkan"
+
+[FORBIDDEN]
+other = "tindakan ini di luar cakupan akses Anda"
+
+[REQUEST_INVALID]
+other = "field atau header request tidak valid"
+
+[RESOURCE_NOT_FOUND]
+other = "resource tidak ditemukan"
+
+[ALREADY_REDEEMED]
+other = "voucher sudah pernah digunakan"
+
+[VOUCHER_EXPIRED]
+other = "voucher telah kedaluwarsa"
+
+[IDEMPOTENCY_CONFLICT]
+other = "key telah dipakai dengan request yang berbeda"
+
+[REQUEST_IN_PROGRESS]
+other = "request masih diproses; ulangi dengan key yang sama"
+
+[BELOW_MINIMUM]
+other = "jumlah tagihan di bawah minimum campaign"
+
+[RATE_LIMITED]
+other = "terlalu banyak request; ulangi setelah jeda yang ditentukan"
+
+[TEMPORARILY_UNAVAILABLE]
+other = "layanan sementara tidak tersedia"
+
 # Technical Errors
 [FAILED_FETCH_YOUR_ENTITY]
 other = "gagal mengambil entitas Anda"

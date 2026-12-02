@@ -2,46 +2,28 @@ package httpresponse
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"time"
 
 	"goproject/pkg/errs"
 
-	"github.com/SALT-Indonesia/salt-pkg/httpmanager"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
 )
 
-// Status represents the response status.
-type Status string
+const retryAfterSeconds = "2"
 
-const (
-	StatusSuccess Status = "success"
-	StatusFail    Status = "fail"
-	StatusError   Status = "error"
-)
+// jakartaZone is the fixed UTC+7 offset used for serverTime timestamps.
+var jakartaZone = time.FixedZone("WIB", 7*60*60)
 
-// StatusFromError determines the appropriate status based on the error type.
-func StatusFromError(err error) Status {
-	if err == nil {
-		return StatusSuccess
-	}
-	if errs.IsTechnical(err) {
-		return StatusError
-	}
-	return StatusFail
-}
-
-// SubError represents a sub-error in the error collection (e.g., validation field errors).
-type SubError struct {
-	Field   string `json:"field,omitempty"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
-}
-
-// ErrorDetail represents the error detail in a response.
-type ErrorDetail struct {
-	Code    string     `json:"code"`
-	Message string     `json:"message"`
-	Errors  []SubError `json:"errors,omitempty"`
+// Envelope is the JSON response contract defined by the api/*.md specifications:
+// {"code": "...", "message": "...", "data": ..., "requestId": "...", "serverTime": "..."}
+type Envelope struct {
+	Code       string `json:"code"`
+	Message    string `json:"message"`
+	Data       any    `json:"data"`
+	RequestID  string `json:"requestId"`
+	ServerTime string `json:"serverTime"`
 }
 
 // Localizer holds language-specific localizers.
@@ -50,8 +32,16 @@ type Localizer struct {
 	ID *i18n.Localizer
 }
 
+// FieldErrorInfo represents a single field validation error info.
+type FieldErrorInfo struct {
+	Field   string
+	Code    string
+	Message string
+}
+
 type languageKey struct{}
 type localizerKey struct{}
+type requestIDKey struct{}
 
 // LanguageContextKey returns the context key for language.
 func LanguageContextKey() any {
@@ -68,6 +58,18 @@ func WithLocalizer(ctx context.Context, l Localizer) context.Context {
 	return context.WithValue(ctx, localizerKey{}, l)
 }
 
+// WithRequestID stores the correlation request ID in context.
+func WithRequestID(ctx context.Context, requestID string) context.Context {
+	return context.WithValue(ctx, requestIDKey{}, requestID)
+}
+
+// RequestIDFromContext retrieves the correlation request ID from context.
+// Returns an empty string when the middleware did not set one.
+func RequestIDFromContext(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
+}
+
 // getLocalizer retrieves the localizer from context and selects the appropriate language.
 func getLocalizer(ctx context.Context) *i18n.Localizer {
 	l, ok := ctx.Value(localizerKey{}).(Localizer)
@@ -81,70 +83,61 @@ func getLocalizer(ctx context.Context) *i18n.Localizer {
 	return l.EN
 }
 
-// ErrorResponse is the standard error response format.
-type ErrorResponse struct {
-	Status Status       `json:"status"`
-	Error  *ErrorDetail `json:"error,omitempty"`
+// NewEnvelope builds a contract envelope with the request correlation ID and server snapshot time.
+func NewEnvelope(ctx context.Context, code, message string, data any) Envelope {
+	return Envelope{
+		Code:       code,
+		Message:    message,
+		Data:       data,
+		RequestID:  RequestIDFromContext(ctx),
+		ServerTime: time.Now().In(jakartaZone).Format(time.RFC3339),
+	}
 }
 
-// FieldErrorInfo represents a single field validation error info.
-type FieldErrorInfo struct {
-	Field   string
-	Code    string
-	Message string
+// WriteJSON serializes the envelope with the given HTTP status code.
+func WriteJSON(ctx context.Context, w http.ResponseWriter, statusCode int, env Envelope) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(statusCode)
+	_ = json.NewEncoder(w).Encode(env)
 }
 
-// NewError creates a ResponseError with consistent error format.
-// Localizer is retrieved from context (set via middleware).
-// Handles both regular errors and validation errors with sub-errors.
-func NewError(ctx context.Context, err error) *httpmanager.ResponseError[ErrorResponse] {
-	// Check if it's a validation error with sub-errors
-	if ve, ok := err.(interface{ GetFieldErrors() []FieldErrorInfo }); ok {
-		fieldErrors := ve.GetFieldErrors()
-		if len(fieldErrors) > 0 {
-			subErrors := make([]SubError, 0, len(fieldErrors))
-			for _, fe := range fieldErrors {
-				subErrors = append(subErrors, SubError(fe))
-			}
+// WriteEnvelope builds and writes a success envelope with the given business code.
+func WriteEnvelope(ctx context.Context, w http.ResponseWriter, statusCode int, code, message string, data any) {
+	WriteJSON(ctx, w, statusCode, NewEnvelope(ctx, code, message, data))
+}
 
-			mainCode := "VAL0001"
-			mainMessage := "Validation failed"
-			localizer := getLocalizer(ctx)
-			if localizer != nil {
-				if msg, locErr := localizer.Localize(&i18n.LocalizeConfig{MessageID: mainCode}); locErr == nil && msg != "" {
-					mainMessage = msg
-				}
-			}
-
-			return &httpmanager.ResponseError[ErrorResponse]{
-				Err:        err,
-				StatusCode: http.StatusBadRequest,
-				Body: ErrorResponse{
-					Status: StatusFail,
-					Error: &ErrorDetail{
-						Code:    mainCode,
-						Message: mainMessage,
-						Errors:  subErrors,
-					},
-				},
-			}
-		}
+// WriteError maps an error to the contract error envelope.
+// Business/validation errors become 4xx; technical errors become 5xx.
+// Rate limited and unavailable outcomes include the Retry-After header.
+func WriteError(ctx context.Context, w http.ResponseWriter, err error) {
+	statusCode := errs.HTTPStatusCode(err)
+	code := errs.GetCode(err)
+	if code == "" {
+		code = errs.CodeUndefined
 	}
 
-	var errorDetail *ErrorDetail
-	if e := errs.As(err); e != nil {
-		errorDetail = &ErrorDetail{
-			Code:    e.Code,
-			Message: errs.MessageFromError(getLocalizer(ctx), err),
-		}
+	if _, ok := err.(interface{ GetFieldErrors() []FieldErrorInfo }); ok {
+		statusCode = http.StatusBadRequest
+		code = errs.ErrRequestInvalid.Value
 	}
 
-	return &httpmanager.ResponseError[ErrorResponse]{
-		Err:        err,
-		StatusCode: errs.HTTPStatusCode(err),
-		Body: ErrorResponse{
-			Status: StatusFromError(err),
-			Error:  errorDetail,
-		},
+	message := errs.MessageFromError(getLocalizer(ctx), err)
+	if message == "" {
+		message = errs.Message(getLocalizer(ctx), errs.CodeUndefined)
 	}
+
+	if statusCode == http.StatusTooManyRequests || statusCode == http.StatusServiceUnavailable {
+		w.Header().Set("Retry-After", retryAfterSeconds)
+	}
+
+	WriteEnvelope(ctx, w, statusCode, code, message, nil)
+}
+
+// WriteCustomError writes an error envelope with an explicit status, code and message.
+// Used for replayed stored outcomes where the original business result must be preserved.
+func WriteCustomError(ctx context.Context, w http.ResponseWriter, statusCode int, code, message string) {
+	if statusCode == http.StatusTooManyRequests || statusCode == http.StatusServiceUnavailable {
+		w.Header().Set("Retry-After", retryAfterSeconds)
+	}
+	WriteEnvelope(ctx, w, statusCode, code, message, nil)
 }
